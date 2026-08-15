@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 
 const PROFILE_VERSION = 1;
 const CREDENTIAL_PREFIX = 'enc:v1:';
@@ -229,7 +229,22 @@ async function readAccountSnapshot() {
 }
 
 async function getZCodeProcesses() {
-  if (process.platform !== 'win32') return [];
+  if (process.platform !== 'win32') {
+    return new Promise((resolve) => {
+      execFile('pgrep', ['-af', 'ZCode\\.AppImage|\\.mount_ZCode'], (error, stdout) => {
+        if (error || !stdout.trim()) return resolve([]);
+        try {
+          const lines = stdout.trim().split('\n').filter(Boolean);
+          resolve(lines.map((line) => {
+            const [pid, ...rest] = line.split(' ');
+            return { Id: Number(pid), ProcessName: 'ZCode', Path: rest.join(' ') };
+          }));
+        } catch {
+          resolve([]);
+        }
+      });
+    });
+  }
   const command = [
     'Get-Process | Where-Object { $_.ProcessName -match "^ZCode$|^zcode$" } |',
     'Select-Object Id,ProcessName,Path | ConvertTo-Json -Compress'
@@ -250,7 +265,10 @@ async function getZCodeProcesses() {
 async function findZCodeInstall() {
   const candidates = [
     path.join(app.getPath('home'), 'AppData', 'Local', 'Programs', 'ZCode', 'ZCode.exe'),
-    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'ZCode', 'ZCode.exe')
+    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'ZCode', 'ZCode.exe'),
+    '/opt/zcode/ZCode.AppImage',
+    '/usr/local/bin/zcode',
+    path.join(os.homedir(), '.local', 'bin', 'zcode')
   ].filter(Boolean);
 
   for (const candidate of candidates) {
@@ -442,7 +460,11 @@ async function deleteProfile(profileId) {
 }
 
 async function stopZCode() {
-  if (process.platform !== 'win32') return false;
+  if (process.platform !== 'win32') {
+    return new Promise((resolve) => {
+      execFile('pkill', ['-f', 'ZCode\\.AppImage|\\.mount_ZCode'], () => resolve(true));
+    });
+  }
   return new Promise((resolve) => {
     execFile('powershell.exe', ['-NoProfile', '-Command', "Get-Process ZCode -ErrorAction SilentlyContinue | Stop-Process -Force"], { windowsHide: true }, () => resolve(true));
   });
@@ -450,7 +472,13 @@ async function stopZCode() {
 
 async function launchZCode() {
   const exe = await findZCodeInstall();
-  if (!exe) throw new Error('没有找到 ZCode.exe。');
+  if (!exe) throw new Error('未找到 ZCode，请确认已安装（Windows: ZCode.exe，Linux: /opt/zcode/ZCode.AppImage）。');
+  if (process.platform !== 'win32') {
+    const args = /ZCode\.AppImage$/i.test(exe) ? ['--no-sandbox'] : [];
+    const child = spawn(exe, args, { detached: true, stdio: 'ignore' });
+    child.unref();
+    return true;
+  }
   await shell.openPath(exe);
   return true;
 }

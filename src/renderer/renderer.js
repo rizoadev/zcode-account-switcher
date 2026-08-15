@@ -83,6 +83,7 @@ const translations = {
     'toolbar.launch': '启动 ZCode',
     'toolbar.stop': '关闭 ZCode',
     'profiles.title': '账号池',
+    'profiles.addHint': '添加新账号：在 ZCode 中登录另一个账号，然后点击工具栏 + 保存。',
     'sync.auto': '自动同步',
     'sync.synced': '已自动同步',
     'sync.registered': '已登记账号',
@@ -126,6 +127,8 @@ const translations = {
     'confirm.update': '确定用当前 ZCode 登录状态覆盖这个账号快照？',
     'confirm.delete': '确定删除账号快照"{name}"？',
     'status.saved': '已保存当前账号凭据。',
+    'status.savedNew': '已保存新账号：{name}',
+    'status.savedExisting': '该账号已保存。要添加新账号，请先在 ZCode 中登录另一个账号，再点击 +。',
     'status.updated': '已覆盖保存账号快照。',
     'status.switchedRunning': '账号凭据已切换，重启 ZCode 后生效。',
     'status.switched': '账号切换完成。',
@@ -148,6 +151,7 @@ const translations = {
     'toolbar.launch': 'Launch ZCode',
     'toolbar.stop': 'Stop ZCode',
     'profiles.title': 'Account Pool',
+    'profiles.addHint': 'To add an account: log into another account in ZCode, then click the + button.',
     'sync.auto': 'Auto sync',
     'sync.synced': 'Synced',
     'sync.registered': 'Account recorded',
@@ -191,6 +195,8 @@ const translations = {
     'confirm.update': 'Overwrite this account snapshot with the current ZCode sign-in state?',
     'confirm.delete': 'Delete account snapshot "{name}"?',
     'status.saved': 'Current account credentials saved.',
+    'status.savedNew': 'New account saved: {name}',
+    'status.savedExisting': 'This account is already saved. To add a new account, log into it in ZCode first, then click + again.',
     'status.updated': 'Account snapshot updated.',
     'status.switchedRunning': 'Credentials switched. Restart ZCode to apply.',
     'status.switched': 'Account switched.',
@@ -390,47 +396,62 @@ async function refresh() {
   renderProfiles(profiles);
 }
 
-async function runTask(task) {
+async function runTask(task, successMessage) {
   try {
     setBusy(true);
     await task();
     await refresh();
+    if (successMessage) {
+      showStatus(successMessage, 'ok');
+      showToast(successMessage, 'ok');
+    }
   } catch (error) {
     showStatus(error.message || String(error), 'warn');
+    showToast(error.message || String(error), 'warn');
   } finally {
     setBusy(false);
   }
 }
 
+let toastTimer = null;
+function showToast(message, tone = 'ok') {
+  const toast = document.querySelector('#toast');
+  if (!toast) return;
+  toast.textContent = message;
+  toast.className = `toast toast-${tone}`;
+  toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 4200);
+}
+
 async function createProfile() {
-  await runTask(async () => {
-    await api.createProfile();
-    showStatus(t('status.saved'), 'ok');
-  });
+  const current = appState?.accountSnapshot?.account;
+  const alreadySaved = current?.authenticated
+    ? currentProfiles.some((p) => p.account?.stableId === current.stableId)
+    : false;
+  await runTask(
+    () => api.createProfile(),
+    alreadySaved
+      ? t('status.savedExisting')
+      : current?.authenticated
+        ? t('status.savedNew', { name: current.displayName || current.username })
+        : t('status.saved')
+  );
 }
 
 async function updateProfile(id) {
   if (!confirm(t('confirm.update'))) return;
-  await runTask(async () => {
-    await api.updateProfile(id);
-    showStatus(t('status.updated'), 'ok');
-  });
+  await runTask(() => api.updateProfile(id), t('status.updated'));
 }
 
 async function switchProfile(id, node) {
   const launchAfter = node.querySelector('input[type="checkbox"]').checked;
-  await runTask(async () => {
-    await api.switchProfile(id, launchAfter);
-    showStatus(appState.running ? t('status.switchedRunning') : t('status.switched'), 'ok');
-  });
+  await runTask(() => api.switchProfile(id, launchAfter), appState.running ? t('status.switchedRunning') : t('status.switched'));
 }
 
 async function deleteProfile(id, name) {
   if (!confirm(t('confirm.delete', { name }))) return;
-  await runTask(async () => {
-    await api.deleteProfile(id);
-    showStatus(t('status.deleted'), 'ok');
-  });
+  await runTask(() => api.deleteProfile(id), t('status.deleted'));
 }
 
 refreshBtnTop?.addEventListener('click', () => runTask(refresh));
